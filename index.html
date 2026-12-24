@@ -129,7 +129,7 @@ nav button.on{opacity:1;box-shadow:inset 0 4px 0 var(--gold)}
 const DEFAULT_CAT=[["Adidas",20000],["Ana Galia",0],["Babauche",14000],["Basket enfant",4500],["Basket Prama",6000],["Basket Promo",5000],["Berlutie de Paris",20000],["Bouk Shoes",20000],["Bromey",17500],["Ceinture cuir",12000],["Ceinture simple",6000],["Celio",20000],["Celio montante",20000],["Chamo",15000],["Chausse-pied",1500],["Chaussette",500],["Cirage",750],["Gellegien",15000],["Gemine Quality",9000],["Grosse Mocassin",20000],["Grosse Pointure",13000],["H Remaw",20000],["IM Shoes montante",20000],["IM Shoes soulier",20000],["Jaguar",15000],["JMS",15000],["John Foster",20000],["John Foster montant",20000],["Kosta",20000],["Lacoste",11000],["Liba Fashion",8000],["Mocassin Sulti",0],["Mocassin Turquie",20000],["New Fashion",20000],["Nike",17500],["Novalion",18000],["Nu pied cuir",20000],["Nu pied Hazana",15000],["Nu pied lion",15000],["Nu pied Timberland",9000],["Nu pied Zaza",7000],["Nulimsen",17500],["OGGI",15000],["Original",10000],["Pierre Cardin",15000],["Présidentielle bout pointu",20000],["Présidentielle bout rond",20000],["RC Elegance",20000],["RC Moccasin",15000],["RC Soulier boucle",20000],["RC Soulier jolie gomme",17500],["Retos",20000],["Ripano",15000],["Sebago",10000],["SLmu+3",0],["Timberland soulier",20000],["TOD",15000],["Vrai cuir",12000],["Weston",15000]].map(([n,p])=>({n,p,stock:null,tailles:null}));
 const DEFAULT_CFG={mode:null,pin:null,seuil:3,vendeuses:["Christmie","Djamila","Flora","Samira","Sylvie"],envoiClient:1500,envoiCout:2000,
   categories:["Ration (nourriture)","Unités","Essence","Envoi province","Autre"],taux:637,fixes:9133,fixesHist:[{d:"2026-10-15",v:13300}],rationDu:"2026-10-15",objectif:33334,alerte:"22672052470",
-  chaine:"https://whatsapp.com/channel/0029Vb8cddWLCoX2PKriju0u",telB:"70 80 17 30",pctRem:40};
+  chaine:"https://whatsapp.com/channel/0029Vb8cddWLCoX2PKriju0u",telB:"70 80 17 30",pctRem:40,pubDef:52,pubDefDu:"2026-12-15"};
 const SIZES=["36","37","38","39","40","41","42","43","44","45","46","47","48","49","50"];
 const KIDS=["25","26","27","28","29","30","31","32","33","34","35"];
 /* pointures proposées : 25-35 pour les modèles « enfant », 36-50 pour les autres, plus celles déjà en stock */
@@ -174,8 +174,13 @@ const isRation=c=>/^ration/i.test(String(c||''));
 const rationIn=d=>!!CFG.rationDu&&d>=CFG.rationDu;
 function fxHist(){const H=(CFG.fixesHist||[]).slice().sort((a,b)=>a.d<b.d?-1:1);
   return [(H.length?'Avant le '+shortDate(H[0].d):'Toujours')+' : '+fmt(CFG.fixes)].concat(H.map(x=>'Depuis le '+shortDate(x.d)+' : '+fmt(x.v))).join('<br>')}
-const getDay=d=>S.get('jour:'+d,{ventes:[],depenses:[]}), putDay=(d,o)=>S.set('jour:'+d,o);
+const getDay=d=>S.get('jour:'+d,{ventes:[],depenses:[]}), putDay=(d,o)=>{const r=S.set('jour:'+d,o);syncSoon();return r};
 let DIR=S.get('dir',{pa:{},pub:{},recu:null});DIR.prixMod=DIR.prixMod||{};const saveDir=()=>S.set('dir',DIR);
+/* « Ripano plus », « Ripano+ » : même chaussure vendue à un autre prix → même prix d'achat que « Ripano »
+   (sauf si un prix d'achat a été saisi exprès pour le nom « plus ») */
+const baseName=n=>String(n||'').replace(/\s*(\+|\bplus)\s*$/i,'').trim();
+function paBase(n){const b=baseName(n);if(!b||b===String(n||'').trim())return 0;const k=Object.keys(DIR.pa).find(x=>norm(x)===norm(b)&&DIR.pa[x]>0);return k?DIR.pa[k]:0}
+const paOf=n=>DIR.pa[n]>0?DIR.pa[n]:paBase(n);
 /* Prix changés sur le téléphone du Directeur, en attente d'arriver dans la boutique (lien « prix et remises ») */
 function applyMods(){const M=DIR.prixMod;let n=0;
   Object.entries(M).forEach(([k,y])=>{const m=CAT.find(x=>x.n===k);
@@ -426,13 +431,14 @@ function vVendre(){
   (GRP?`<div class="alert o">Reçu n° ${recuNo(GRP.no)} en cours : ${gi.length} article${gi.length>1?'s':''} · ${fmt(gi.reduce((a,v)=>a+v.total+(v.frais||0),0))}<br><span style="font-weight:400">Ajoutez l'article suivant du même client, puis envoyez le reçu.</span><button class="btn wa" id="grpEnd">Terminer et envoyer le reçu</button></div>`:'')+`
   ${(()=>{const L=livList();if(!L.length||F.m)return'';return`<div class="tot" style="margin-top:4px"><div style="font-weight:800">📦 Livraisons payées à encaisser (${L.length})</div>${L.map(l=>`<div class="row"><div class="l"><b>${esc(l.cl||'Client')} · ${fmt((l.encaisse||0))}</b><span>${esc(l.livreur||'')} · ${new Date(l.at).toLocaleDateString('fr-FR')} · ${l.remis?'argent remis ✓':'<span class="rtag r">argent pas encore remis</span>'}</span></div>${l.remis?`<button class="link" data-liv="${l.id}">Encaisser</button>`:'<span class="note" style="margin:0;text-align:right">En attente<br>de l\'argent</span>'}</div>`).join('')}${L.some(l=>!l.remis)?'<div class="note">On encaisse seulement quand l\'argent est dans la main : touchez d\'abord « Argent remis » dans RC Livraison.</div>':''}</div>`})()}
   <button class="btn wa" id="vox" style="margin-top:4px">🎤 Dire la vente</button>
+  ${F.m?'':'<button class="btn ghost" id="simB">🧮 Prix et remise pour un client (sans enregistrer)</button>'}
   ${VOX?`<div class="alert ${VOX.miss.length?'r':''}" style="${VOX.miss.length?'':'background:var(--okl);color:var(--ok)'}">« ${esc(VOX.raw)} »<br>${VOX.n>1?'<b>Article '+(VOX.i+1)+' sur '+VOX.n+' : '+esc(VOX.nom)+'</b><br>':''}${VOX.miss.length?'À compléter : '+VOX.miss.join(', '):(VOX.n>1&&VOX.i<VOX.n-1?'Vérifiez puis enregistrez : l\'article suivant viendra tout seul.':'Tout est rempli : vérifiez puis enregistrez.')}</div>`:'<p class="note" style="margin-top:6px">Exemple : « Celio, pointure 42, Orange Money, vendeuse Flora ». Plusieurs modèles : « Nike 41 et Retos 42, Orange, vendeuse Flora ».</p>'}
   <h2>1. Modèle</h2>
   <div id="pick"><input id="q" type="search" placeholder="Taper : nike, retos…" autocomplete="off"><div class="list" id="ml"></div></div>
   <div id="chosen"></div>
   <div id="rest"></div>`;
   if($('grpEnd'))$('grpEnd').onclick=()=>sheetRecu(GRP);
-  $('vox').onclick=voxStart;
+  $('vox').onclick=voxStart;if($('simB'))$('simB').onclick=sheetSim;
   document.querySelectorAll('[data-liv]').forEach(b=>b.onclick=()=>livStart(b.dataset.liv));
   $('q').oninput=renderML;renderML();
   $('ml').onclick=e=>{const b=e.target.closest('button');if(!b)return;
@@ -440,6 +446,51 @@ function vVendre(){
     F.prix=F.m.promo||F.m.p||'';F.taille=null;renderSale()};
   if($('rapE'))$('rapE').onclick=()=>sendLink(false);
   if(F.m)renderSale();updSave();setTimeout(pendingImg,300);
+}
+/* ---- Calcul du prix pour un client, sans rien enregistrer ---- */
+let SIM={tel:'',items:[]};
+function simCalc(){
+  const st=SIM.tel.replace(/\D/g,'').length>=8&&telWa(SIM.tel)?clientStats(telWa(SIM.tel)):null;
+  const L=st&&st.any?(st.n>=VIP?'vip':'fid'):null;
+  const it=SIM.items.map(x=>({...x,m:CAT.find(c=>c.n===x.n)})).filter(x=>x.m);
+  const nb=it.filter(x=>remOk(x.m)&&!x.m.libre).reduce((a,x)=>a+x.q,0),on=!!L||nb>=2;
+  let tot=0,rem=0;
+  const rows=it.map(x=>{const m=x.m,pu=base(m),brut=pu*x.q;let r=0,why='';
+    if(isAcc(m))why='Accessoire : pas de remise';
+    else if(m.promo)why='En promotion : déjà réduite, pas de remise en plus';
+    else if(m.petit)why='Petit prix : pas de remise';
+    else if(m.lot&&m.lot.q>1&&m.lot.p>0){const k=Math.floor(x.q/m.lot.q);r=k*(m.lot.q*m.p-m.lot.p);why=k?'Offre '+lotTxt(m)+' appliquée':'Offre : '+lotTxt(m)}
+    else if(m.libre||!pu)why='Prix pas encore fixé';
+    else{const val=L==='vip'?(m.vip||m.bon||0):L?(m.bon||0):(m.bonN!=null?m.bonN:(m.bon||0));
+      if(!val)why='Pas de remise sur ce modèle';
+      else if(!on)why=`1 paire : pas de remise. Avec une 2e paire : −${fmt(val)} sur chaque paire`;
+      else{r=Math.min(val,pu)*x.q;why=`Remise −${fmt(Math.min(val,pu))} par paire`}}
+    r=Math.min(r,brut);tot+=brut-r;rem+=r;
+    const t=total(m),ep=t!=null&&t<=0;
+    return{n:m.n,q:x.q,pu,brut,r,net:brut-r,why,ep}});
+  return{L,st,rows,tot,rem,nb}}
+function sheetSim(){
+  const C=simCalc();
+  sheet(`<h2 style="margin-top:0">🧮 Prix pour le client</h2>
+  <p class="note" style="margin-top:0">Rien n'est enregistré ici. Ajoutez les chaussures que le client a choisies : le prix et la remise s'affichent tout de suite.</p>
+  <div class="note"><b>Numéro du client</b> (facultatif, pour savoir s'il est ancien client)</div>
+  <input id="stel" type="tel" inputmode="numeric" placeholder="Ex : 70 11 22 33" value="${esc(SIM.tel)}">
+  <div id="slvl">${C.L?`<div class="alert" style="background:var(--goldl);color:var(--ink)">${LVL[C.L]} ✓ <span style="font-weight:400">· ${C.st.any} paire${C.st.any>1?'s':''} depuis 1 an</span></div>`:SIM.tel.replace(/\D/g,'').length>=8?'<div class="alert o">Nouveau client : remise dès 2 paires.</div>':''}</div>
+  <div class="note" style="margin-top:10px"><b>Ajouter une chaussure</b></div>
+  <input id="sq" type="search" placeholder="Taper : ripano, celio…" autocomplete="off"><div class="list" id="sml"></div>
+  <div id="srows">${C.rows.length?C.rows.map((x,i)=>`<div class="row"><div class="l"><b>${esc(x.n)}${x.q>1?' ×'+x.q:''}${x.ep?' <span class="st r">épuisé</span>':''}</b><span>${fmt(x.pu)}${x.q>1?' × '+x.q:''} · ${esc(x.why)}</span></div><div class="acts"><div class="p">${fmt(x.net)}</div><div><button class="mini" data-m="${i}">−</button> <button class="mini" data-p="${i}">+</button></div></div></div>`).join(''):'<div class="empty">Aucune chaussure ajoutée.</div>'}</div>
+  ${C.rows.length?`<div class="tot"><div>Total à payer</div><div class="big">${fmt(C.tot)}</div><div class="note">${C.rem?'Remise totale : −'+fmt(C.rem):'Pas de remise'}${C.L?'':' · nouveau client'}</div></div>`:''}
+  <p class="note">Le client achète ? Fermez et enregistrez les ventes comme d'habitude : les remises seront les mêmes. Pour un ancien client, tapez aussi son numéro au moment du reçu.</p>
+  ${C.rows.length?'<button class="btn ghost" id="sclr">Vider (nouveau client)</button>':''}<button class="btn gold" id="sx">Fermer</button>`);
+  const ml=()=>{const q=norm($('sq').value.trim());$('sml').innerHTML=q?CAT.filter(m=>norm(m.n).includes(q)).sort((a,b)=>a.n.localeCompare(b.n,'fr')).slice(0,8).map(m=>`<button data-n="${esc(m.n)}"><span>${esc(m.n)}${m.promo?'<span class="st o">PROMO</span>':''}</span><span class="price">${base(m)?fmt(base(m)):'—'}</span></button>`).join('')||'<div class="empty" style="padding:12px">Aucun modèle</div>':''};
+  $('sq').oninput=ml;
+  $('sml').onclick=e=>{const b=e.target.closest('button[data-n]');if(!b)return;const x=SIM.items.find(y=>y.n===b.dataset.n);if(x)x.q++;else SIM.items.push({n:b.dataset.n,q:1});sheetSim()};
+  $('srows').onclick=e=>{const b=e.target.closest('button');if(!b)return;const i=+(b.dataset.m??b.dataset.p),x=SIM.items[i];if(!x)return;
+    if(b.dataset.p!=null)x.q++;else{x.q--;if(x.q<=0)SIM.items.splice(i,1)}sheetSim()};
+  $('stel').onchange=()=>{const v=$('stel').value;if(v===SIM.tel)return;SIM.tel=v;setTimeout(sheetSim,0)};
+  $('stel').oninput=()=>{const v=$('stel').value;if(v.replace(/\D/g,'').length===8&&v!==SIM.tel){SIM.tel=v;sheetSim();const s=$('stel');s.focus();s.setSelectionRange(s.value.length,s.value.length)}};
+  if($('sclr'))$('sclr').onclick=()=>{SIM={tel:'',items:[]};sheetSim()};
+  $('sx').onclick=closeModal;
 }
 function rappelEnvoi(){if(isDir()||S.get('envoyeLe',null)===today()||new Date().getHours()<21||!getDay(today()).ventes.length)return'';
   return`<div class="alert r">📤 Les données d'aujourd'hui ne sont pas encore envoyées au Directeur.<button class="btn gold" id="rapE" style="margin-top:8px">Envoyer maintenant</button></div>`}
@@ -1205,17 +1256,19 @@ function calc(d){
   V.forEach(v=>{r.ca+=v.total;r.frais+=v.frais||0;r.cash+=v.especes;r.om+=v.om||0;r.moov+=v.moov||0;r.wave+=v.wave||0;r.nb+=v.qte;const bp=v.prixPromo||v.prixNormal;r.remPromo+=(v.lotRem||0);r.remPromo+=Math.max(0,v.prixNormal-bp)*v.qte;r.remVend+=Math.max(0,bp-v.prixVendu)*v.qte;r.rem+=Math.max(0,v.prixNormal-v.prixVendu)*v.qte;r.c[v.canal]+=v.qte;
     MOBS.forEach(k=>{if(v[k]>0)r.mob.push({heure:v.heure,op:k,montant:v[k],modele:v.modele,vendeuse:v.vendeuse})});
     r.bon+=v.retro||0;
-    if(v.av){r.bonN+=v.av.n;if(v.av.mode==='remise')r.bon+=v.av.remise;else{r.cadN+=v.av.n;const pc=DIR.pa[v.av.cadeau];if(pc)r.marge-=pc*v.av.n}}if(v.force)r.forceN++;if(v.fam)r.famN+=v.qte;
+    if(v.av){r.bonN+=v.av.n;if(v.av.mode==='remise')r.bon+=v.av.remise;else{r.cadN+=v.av.n;const pc=paOf(v.av.cadeau);if(pc)r.marge-=pc*v.av.n}}if(v.force)r.forceN++;if(v.fam)r.famN+=v.qte;
     if(v.grp)grps[v.grp]=v.recu==='envoye'?'env':v.recu==='sms'?'sms':v.recu==='sans'?'sans':'non';
     const x=r.ven[v.vendeuse]||(r.ven[v.vendeuse]={n:0,ca:0});x.n+=v.qte;x.ca+=v.total;
     if(v.canal==='envoi'){r.envN++;r.envFr+=v.frais||0}
-    const a=DIR.pa[v.modele];if(a)r.marge+=v.total-a*v.qte;else if(!r.miss.includes(v.modele))r.miss.push(v.modele)});
+    const a=paOf(v.modele);if(a)r.marge+=v.total-a*v.qte;else if(!r.miss.includes(v.modele))r.miss.push(v.modele)});
   Object.values(grps).forEach(s=>r.rec[s]++);
   r.mob.sort((a,b)=>a.heure<b.heure?-1:1);r.mobT=r.om+r.moov+r.wave;
   r.D.forEach(x=>{r.dep+=x.montant;r.cats[x.cat]=(r.cats[x.cat]||0)+x.montant;if(x.cat==='Envoi province')r.envCout+=x.montant});
-  r.dons=o.dons||[];r.donN=r.dons.reduce((a,x)=>a+x.qte,0);r.donCost=r.dons.reduce((a,x)=>a+(DIR.pa[x.modele]||0)*x.qte,0);
+  r.dons=o.dons||[];r.donN=r.dons.reduce((a,x)=>a+x.qte,0);r.donCost=r.dons.reduce((a,x)=>a+paOf(x.modele)*x.qte,0);
   r.apres=r.clo?V.filter(v=>v.ts>r.clo.ts).length:0;r.attendu=r.cash-r.dep;
-  r.pubUsd=DIR.pub[d]||0;r.pub=r.pubUsd*CFG.taux;
+  /* pub du jour : saisie par le Directeur, sinon la pub par défaut (52 $) à partir du 15/12/2026 */
+  r.pubDef=isDir()&&!Object.prototype.hasOwnProperty.call(DIR.pub,d)&&CFG.pubDef>0&&!!CFG.pubDefDu&&d>=CFG.pubDefDu&&d<=today();
+  r.pubUsd=r.pubDef?CFG.pubDef:(DIR.pub[d]||0);r.pub=r.pubUsd*CFG.taux;
   r.ration=r.D.filter(x=>isRation(x.cat)).reduce((a,x)=>a+x.montant,0);r.rationIn=rationIn(d)&&r.ration>0;
   r.depBen=r.dep-(rationIn(d)?r.ration:0);r.fixes=fixesOf(d);
   r.hors=V.filter(v=>v.hors);r.horsEc=r.hors.reduce((a,v)=>a+(v.hors.normal-v.prixVendu)*v.qte,0);r.horsNon=r.hors.filter(v=>!(DIR.horsOk&&DIR.horsOk[v.id])).length;
@@ -1226,8 +1279,9 @@ const LAB={especes:'Espèces',om:'OM',mixte:'Espèces + OM',boutique:'Boutique',
 function vBilan(){
   const r=calc(BD),closed=BD===today()&&new Date().getHours()>=21;
   $('app').innerHTML=head(isDir()?(DIR.recu?'Données reçues le '+DIR.recu:'Aucune donnée reçue de la boutique'):'')+`
-  ${isDir()?'<p class="note" style="margin-top:0">Le plus simple : touchez le lien envoyé chaque soir par la boutique sur WhatsApp.</p><button class="btn gold" id="col" style="margin-top:6px">Coller le message de la boutique</button><button class="btn ghost" id="imp">Recevoir un fichier de la boutique</button>':''}
-  <div class="seg" style="grid-template-columns:1fr 1fr;margin-top:10px" id="bv"><button class="on">Jour</button><button data-m="1">Mois (15 → 14)</button></div>
+  ${syOn()?`<div class="note" id="syst" style="margin-top:0">${syStatus()}</div>${isDir()?'<button class="btn ghost" id="sypb">🔄 Actualiser maintenant</button>':''}`:''}
+  ${isDir()&&!syOn()?'<p class="note" style="margin-top:0">Le plus simple : touchez le lien envoyé chaque soir par la boutique sur WhatsApp.</p>':''}${isDir()?'<button class="btn '+(syOn()?'ghost':'gold')+'" id="col" style="margin-top:6px">Coller le message de la boutique</button><button class="btn ghost" id="imp">Recevoir un fichier de la boutique</button>':''}
+  ${isDir()?'<div class="seg" style="grid-template-columns:1fr 1fr;margin-top:10px" id="bv"><button class="on">Jour</button><button data-m="1">Mois (15 → 14)</button></div>':''}
   <input id="bd" type="date" value="${BD}" style="margin-top:10px">
   ${!isDir()&&BD===today()&&!r.clo&&lateNow()?'<div class="alert o">C\'est l\'heure : comptez la caisse et faites la clôture.</div>':closed&&r.clo?'<div class="alert k">Journée clôturée à '+r.clo.heure+'.</div>':''}
   <div class="tot"><div>Ventes de chaussures</div><div class="big">${fmt(r.ca)}</div><div class="note">${r.nb} article${r.nb>1?'s':''}${r.frais?' · + '+fmt(r.frais)+' de frais de livraison/envoi encaissés':''}</div></div>
@@ -1254,11 +1308,11 @@ function vBilan(){
   <button class="btn" id="cp">Copier le bilan pour WhatsApp</button>
   ${isDir()?`<div style="margin-top:20px;padding:14px;border:2px dashed var(--gold);border-radius:14px">
    <h2 style="margin-top:0">Résultat du jour <small>· Directeur</small></h2>
-   <div class="inl"><input id="pub" type="number" inputmode="decimal" placeholder="Pub du jour en dollars" value="${r.pubUsd||''}" style="flex:1"><button id="pubok">OK</button></div>
+   <div class="inl"><input id="pub" type="number" inputmode="decimal" placeholder="${r.pubDef?'Par défaut : '+CFG.pubDef+' $ (tapez le vrai montant)':'Pub du jour en dollars'}" value="${r.pubDef?'':(DIR.pub[BD]??'')}" style="flex:1"><button id="pubok">OK</button></div>
    <div class="grid">
    <div class="cell"><div>Marge brute</div><div>${fmt(r.marge)}</div></div>
    <div class="cell"><div>Frais encaissés</div><div>${fmt(r.frais)}</div></div>
-   <div class="cell"><div>Pub (${r.pubUsd} $ × ${CFG.taux})</div><div>${fmt(r.pub)}</div></div>
+   <div class="cell"><div>Pub (${r.pubUsd} $${r.pubDef?' par défaut':''} × ${CFG.taux})</div><div>${fmt(r.pub)}</div></div>
    <div class="cell"><div>Dépenses + charges fixes (${fmt(r.fixes)})</div><div>${fmt(r.depBen+r.fixes)}</div></div>
    ${r.rationIn?`<div class="cell"><div>Ration (déjà dans la charge fixe)</div><div>${fmt(r.ration)}</div></div>`:''}
    ${r.donN?`<div class="cell"><div>Dons (prix d'achat)</div><div>${fmt(r.donCost)}</div></div>`:''}
@@ -1279,13 +1333,14 @@ function vBilan(){
   <div id="vl">${r.V.length?r.V.map((v,i)=>`<div class="row"><div class="l"><b>${i+1}. ${esc(v.modele)}${v.taille?' ('+esc(v.taille)+')':''}${v.qte>1?' ×'+v.qte:''}</b><span>${v.heure} · ${payLab(v)} · ${LAB[v.canal]}${v.frais?' +'+fmt(v.frais):''} · ${esc(v.vendeuse)}${v.recuNo?' · reçu '+recuNo(v.recuNo):''}${v.av?' · '+({vip:'👑 ',fid:'⭐ ',ami:'🤝 '}[v.av.lvl]||'🎁 ')+(v.av.mode==='remise'?'fidélité −'+fmt(v.av.remise):'cadeau '+esc(v.av.cadeau)+(v.av.n>1?' ×'+v.av.n:''))+(v.av.bonNo?' (bon '+recuNo(v.av.bonNo)+')':''):''}${v.retro?' · remise autre paire −'+fmt(v.retro):''}${v.force?' · prix changé par le Directeur':''}${v.hors?' <span class="rtag r">⛔ autre prix (normal '+fmt(v.hors.normal)+')</span>':''}${v.fam?' · 👨‍👩‍👧 prix '+esc(v.fam.rel)+' ('+esc(v.fam.nom)+')':''}${v.liv?' · 📦 bon de livraison':''}${v.aValider?' <span class="rtag r">prix à valider</span>':''} ${recuTag(v)}</span></div><div class="p">${fmt(v.total)}${v.prixVendu<v.prixNormal?`<s>${fmt(v.prixNormal*v.qte)}</s>`:''}</div>${isDir()?'':`<button class="x" data-id="${v.id}">×</button>`}</div>`).join(''):'<div class="empty">Aucune vente ce jour-là.</div>'}</div>
   <h2>Par vendeuse</h2>
   ${Object.keys(r.ven).length?Object.entries(r.ven).sort((a,b)=>b[1].ca-a[1].ca).map(([n,x])=>`<div class="row"><div class="l"><b>${esc(n)}</b><span>${x.n} article${x.n>1?'s':''}</span></div><div class="p">${fmt(x.ca)}</div></div>`).join(''):'<div class="empty">—</div>'}
-  ${isDir()?'':'<button class="btn gold" id="send">'+(BD===today()?'Envoyer les données au Directeur':'Envoyer le bilan du '+shortDate(BD)+' au Directeur')+'</button><button class="link" id="sendAll" style="display:block;margin:8px auto">Tout renvoyer en fichier (tous les jours)</button>'}`;
+  ${isDir()?'':'<button class="btn gold" id="send">📲 '+(BD===today()?'Envoyer les données au Directeur (WhatsApp)':'Envoyer le bilan du '+shortDate(BD)+' au Directeur (WhatsApp)')+'</button><button class="link" id="sendAll" style="display:block;margin:8px auto">Tout renvoyer en fichier (tous les jours)</button>'}`;
   $('bd').onchange=()=>{BD=$('bd').value||today();vBilan()};
   if(isDir()&&$('hl'))$('hl').onclick=e=>{const b=e.target.closest('[data-h]');if(!b)return;DIR.horsOk=DIR.horsOk||{};DIR.horsOk[b.dataset.h]=1;saveDir();toast('Vente justifiée ✓');vBilan()};
-  $('bv').onclick=e=>{const b=e.target.closest('button');if(b&&b.dataset.m){MP=0;vMois()}};
+  if($('bv'))$('bv').onclick=e=>{const b=e.target.closest('button');if(b&&b.dataset.m){MP=0;vMois()}};
   $('cp').onclick=()=>copy(txtBilan(r,BD));if($('nvok'))$('nvok').onclick=()=>askPin(()=>sheetPrix(true),true);
   if($('clo'))$('clo').onclick=()=>sheetCloture(BD);
-  if(isDir()){$('imp').onclick=importFile;$('col').onclick=sheetColler;$('pubok').onclick=()=>{DIR.pub[BD]=num($('pub').value);saveDir();toast('Pub enregistrée');vBilan()};$('cpd').onclick=()=>copy(txtDir(r,BD))}
+  if($('sypb'))$('sypb').onclick=()=>syncPull(true);
+  if(isDir()){$('imp').onclick=importFile;$('col').onclick=sheetColler;$('pubok').onclick=()=>{const x=$('pub').value.trim();if(x==='')delete DIR.pub[BD];else DIR.pub[BD]=num(x);saveDir();toast(x===''?'Pub par défaut':'Pub enregistrée');vBilan()};$('cpd').onclick=()=>copy(txtDir(r,BD))}
   else{
     $('send').onclick=()=>sendLink(false,BD);$('sendAll').onclick=exportFile;
     if($('dl2'))$('dl2').onclick=e=>{const b=e.target.closest('.x');if(!b)return;askPin(()=>{const o=getDay(BD),x=(o.dons||[]).find(y=>y.id===b.dataset.id);if(!x)return;
@@ -1385,6 +1440,84 @@ function b64u(buf){const b=new Uint8Array(buf);let s='';for(let i=0;i<b.length;i
 function unb64u(t){t=t.replace(/-/g,'+').replace(/_/g,'/');while(t.length%4)t+='=';const s=atob(t),b=new Uint8Array(s.length);for(let i=0;i<s.length;i++)b[i]=s.charCodeAt(i);return b}
 async function pack(o){const st=new Blob([JSON.stringify(o)]).stream().pipeThrough(new CompressionStream('deflate-raw'));return b64u(await new Response(st).arrayBuffer())}
 async function unpack(t){const st=new Blob([unb64u(t)]).stream().pipeThrough(new DecompressionStream('deflate-raw'));return JSON.parse(await new Response(st).text())}
+/* ================= SYNCHRONISATION PAR INTERNET, CHIFFRÉE DE BOUT EN BOUT =================
+   La boutique chiffre chaque journée (AES-GCM 256 bits) AVANT de l'envoyer dans la base Firebase.
+   La clé ne quitte jamais les deux téléphones : Firebase ne garde que des données illisibles.
+   L'emplacement dans la base est tiré de la clé : sans la clé, impossible de le trouver. */
+let SYK=null,SYT=null,SYBUSY=false;
+const syKey=()=>S.get('syncKey',null),syUrl=()=>S.get('syncUrl',null),syOn=()=>!!(syKey()&&syUrl());
+async function syInit(){const k=syKey();if(SYK&&SYK.k===k)return SYK;
+  const ck=await crypto.subtle.importKey('raw',unb64u(k),'AES-GCM',false,['encrypt','decrypt']);
+  const h=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('rdc-boite:'+k)));
+  SYK={k,ck,id:[...h].map(x=>x.toString(16).padStart(2,'0')).join('')};return SYK}
+async function syEnc(o){const {ck}=await syInit(),iv=crypto.getRandomValues(new Uint8Array(12));
+  const z=await new Response(new Blob([JSON.stringify(o)]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer();
+  return b64u(iv)+'.'+b64u(await crypto.subtle.encrypt({name:'AES-GCM',iv},ck,z))}
+async function syDec(s){const {ck}=await syInit(),[a,b]=String(s).split('.');
+  const z=await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64u(a)},ck,unb64u(b));
+  return JSON.parse(await new Response(new Blob([z]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text())}
+async function syReq(path,method,body){const {id}=await syInit();
+  const r=await fetch(syUrl().replace(/\/+$/,'')+'/box/'+id+(path?'/'+path:'')+'.json',{method:method||'GET',headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined,cache:'no-store'});
+  if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}
+/* ---- Boutique : envoi automatique (quelques secondes après chaque vente, dépense ou clôture) ---- */
+function syncSoon(){if(isDir()||!syOn())return;clearTimeout(SYT);SYT=setTimeout(syncPush,4000)}
+async function syncPush(tout){
+  if(isDir()||!syOn()||SYBUSY||!navigator.onLine)return;SYBUSY=true;
+  try{const sent=S.get('syncSent',{}),lim=new Date();lim.setDate(lim.getDate()-60);const L=lim.toLocaleDateString('fr-CA');
+    const days=S.keys('jour:').map(k=>k.slice(5)).filter(d=>d>=L&&(tout||sent[d]!==dayHash(getDay(d))));
+    const catH=hash(JSON.stringify(CAT)),cfgO={vendeuses:CFG.vendeuses,categories:CFG.categories,seuil:CFG.seuil,envoiClient:CFG.envoiClient,envoiCout:CFG.envoiCout,alerte:CFG.alerte,chaine:CFG.chaine,telB:CFG.telB};
+    const withCat=tout||S.get('syncCat',null)!==catH;
+    if(!days.length&&!withCat)return;
+    const up={},hs={};
+    for(const d of days){const o=getDay(d);hs[d]=dayHash(o);up['j/'+d]=await syEnc(o);up['m/'+d]=hs[d]}
+    if(withCat){up.cat=await syEnc({cat:CAT,cfg:cfgO});up.mc=catH}
+    up.t=Date.now();
+    await syReq('','PATCH',up);
+    days.forEach(d=>sent[d]=hs[d]);S.set('syncSent',sent);if(withCat)S.set('syncCat',catH);
+    S.set('syncLast',Date.now());S.set('envoyeLe',today());
+  }catch(e){}finally{SYBUSY=false;const b=$('syst');if(b)b.innerHTML=syStatus()}
+}
+/* ---- Directeur : réception automatique ---- */
+async function syncPull(manuel){
+  if(!isDir()||!syOn()||SYBUSY)return;if(!navigator.onLine){if(manuel)toast('Pas de connexion internet',1);return}SYBUSY=true;
+  try{const m=await syReq('m')||{},got=S.get('syncGot',{});let n=0,bad=0;
+    for(const [d,h] of Object.entries(m)){if(got[d]===h)continue;
+      try{const o=await syDec(await syReq('j/'+d));putDay(d,o);got[d]=h;n++}catch(e){bad++}}
+    const mc=await syReq('mc');
+    if(mc&&S.get('syncGotCat',null)!==mc){try{const x=await syDec(await syReq('cat'));CAT=x.cat;saveCat();applyMods();if(x.cfg){Object.assign(CFG,x.cfg);saveCfg()}S.set('syncGotCat',mc)}catch(e){bad++}}
+    const t=await syReq('t');S.set('syncGot',got);
+    if(t){DIR.recu=new Date(t).toLocaleString('fr-FR',{day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'});saveDir()}
+    S.set('syncLast',Date.now());
+    if(bad&&manuel)toast("Certaines données n'ont pas pu être ouvertes : vérifiez que la clé est la même sur les deux téléphones",1);
+    else if(manuel)toast(n?`${n} jour${n>1?'s':''} mis à jour ✓`:'Tout est à jour ✓');
+    if(n&&(TAB==='bilan'||TAB==='stock'))go(TAB);
+  }catch(e){if(manuel)toast("Base injoignable : vérifiez l'adresse Firebase et internet",1)}
+  finally{SYBUSY=false;const b=$('syst');if(b)b.innerHTML=syStatus()}
+}
+function syStatus(){if(!syOn())return'';const t=S.get('syncLast',0);
+  return`🔒 Synchronisation internet${t?' · dernière : '+new Date(t).toLocaleString('fr-FR',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):' · pas encore faite'}`}
+let SYGO=false;
+function syStart(){if(!syOn()||SYGO)return;SYGO=true;
+  if(isDir()){syncPull();setInterval(()=>{if(document.visibilityState==='visible')syncPull()},60000);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')syncPull()})}
+  else{syncPush();setInterval(syncPush,120000);window.addEventListener('online',()=>syncPush())}}
+/* ---- Réglage (Directeur) : adresse Firebase + clé à envoyer une seule fois à la boutique ---- */
+function syReglageHtml(){return`<h2>🔒 Synchronisation par internet</h2>
+  <div class="note">Les données de la boutique arrivent toutes seules ici. Elles sont chiffrées dans le téléphone de la boutique : Firebase ne peut pas les lire.</div>
+  <div class="note" style="margin-top:8px">Adresse de la base Firebase</div><input id="syu" type="url" placeholder="https://….firebasedatabase.app" value="${esc(syUrl()||'')}">
+  <button class="btn" id="syok">${syKey()?'Enregistrer l\'adresse':'Créer la clé secrète'}</button>
+  ${syOn()?`<div class="note" id="syst">${syStatus()}</div><button class="btn gold" id="sylk">Envoyer la clé au téléphone de la boutique</button><button class="btn ghost" id="sypl">🔄 Actualiser maintenant</button>
+  <div class="note">La clé ne s'envoie qu'<b>une seule fois</b>. Après, supprimez ce message dans WhatsApp. Si un téléphone est perdu : « Changer la clé », puis renvoyez-la.</div><button class="link" id="syre" style="display:block;margin:8px auto">Changer la clé</button>`:''}`}
+function syReglageBind(){
+  $('syok').onclick=()=>askPin(()=>{const u=($('syu').value||'').trim().replace(/\/+$/,'');
+    if(!/^https:\/\/[a-z0-9.-]+\.(firebaseio\.com|firebasedatabase\.app)$/i.test(u))return toast("Adresse non reconnue : copiez l'adresse de la base telle que Firebase l'affiche",1);
+    S.set('syncUrl',u);if(!syKey())S.set('syncKey',b64u(crypto.getRandomValues(new Uint8Array(32))));SYK=null;toast('Enregistré ✓');vReglages();syncPull(true)});
+  if(!syOn())return;
+  $('sylk').onclick=()=>askPin(async()=>{const txt="Royaum' des Comptes : clé de synchronisation. Touchez ce lien sur le téléphone de la BOUTIQUE, puis tapez le code du Directeur.\n"+location.origin+location.pathname.replace(/[^/]*$/,'')+'index.html#sync='+encodeURIComponent(syUrl())+'.'+syKey();
+    if(navigator.share){try{await navigator.share({text:txt});return}catch(e){if(e.name==='AbortError')return}}copy(txt)},true);
+  $('sypl').onclick=()=>syncPull(true);
+  $('syre').onclick=()=>askPin(()=>{if(!confirm("Changer la clé ? Il faudra renvoyer la nouvelle clé à la boutique. Les données déjà reçues restent sur ce téléphone."))return;
+    S.set('syncKey',b64u(crypto.getRandomValues(new Uint8Array(32))));S.set('syncGot',{});S.set('syncGotCat',null);SYK=null;toast('Nouvelle clé créée : envoyez-la à la boutique');vReglages()},true);
+}
 /* ================= ENVOI AU DIRECTEUR, EN LIENS COURTS =================
    WhatsApp ne rend cliquable qu'un lien de ~4 000 caractères : chaque lien fait au plus LIM caractères.
    S'il y a beaucoup de ventes, l'envoi est découpé en plusieurs liens (1/3, 2/3…) dans UN seul message.
@@ -1407,6 +1540,7 @@ async function buildParts(days,withCat){
   /* numéroter les parties */
   const out=[];for(let k=0;k<parts.length;k++){const b=await unpack(parts[k]);b.k=k+1;b.n=parts.length;out.push(await pack(b))}
   return out}
+/* Envoi par e-mail : pas de limite WhatsApp, donc en général un seul lien */
 async function sendLink(all,jour){
   try{
     const days=daysToSend(all);[today(),jour].forEach(d=>{if(d&&!days.includes(d))days.push(d)});
@@ -1501,6 +1635,7 @@ let MP=0;
 function period(off){const t=new Date();let y=t.getFullYear(),m=t.getMonth();if(t.getDate()<15)m--;m+=off;
   const st=new Date(y,m,15,12),en=new Date(y,m+1,14,12);return{st,en}}
 function vMois(){
+  if(!isDir())return vBilan();
   const {st,en}=period(MP),td=new Date(today()+'T12:00:00'),last=en<td?en:td;
   const A={ca:0,frais:0,cash:0,om:0,moov:0,wave:0,dep:0,rem:0,remVend:0,remPromo:0,nb:0,c:{boutique:0,livraison:0,envoi:0},ven:{},cats:{},marge:0,pub:0,miss:new Set(),ecarts:[],jours:0,actifs:0,sansClo:0,rec:{env:0,sms:0,sans:0,non:0},bon:0,bonN:0,cadN:0,forceN:0,donN:0,donCost:0,depBen:0,fixes:0,ration:0,horsN:0,horsEc:0,horsNon:0};
   for(let d=new Date(st);d<=last;d.setDate(d.getDate()+1)){
@@ -1514,6 +1649,8 @@ function vMois(){
     if(r.clo&&r.clo.ecart!==0)A.ecarts.push({d:k,...r.clo});
     if(r.V.length&&!r.clo&&k!==today())A.sansClo++;
   }
+  /* Pub totale du mois saisie par le Directeur (en dollars) : elle remplace la somme des pubs journalières */
+  const pk=st.toLocaleDateString('fr-CA');DIR.pubMois=DIR.pubMois||{};A.pubJours=A.pub;A.pubM=DIR.pubMois[pk]||0;if(A.pubM)A.pub=A.pubM*CFG.taux;
   A.obj=CFG.objectif*A.jours;A.net=A.marge+A.frais-A.depBen-A.pub-A.fixes-A.donCost;
   const lab=x=>x.toLocaleDateString('fr-FR',{day:'numeric',month:'long'});
   $('app').innerHTML=head(isDir()?(DIR.recu?'Données reçues le '+DIR.recu:''):'')+`
@@ -1537,9 +1674,12 @@ function vMois(){
   <div class="cell ${A.rec.non?'r':''}"><div>Sans téléphone · non envoyés</div><div>${A.rec.sans} · ${A.rec.non}</div></div>
   </div>
   ${isDir()?`<div style="margin-top:20px;padding:14px;border:2px dashed var(--gold);border-radius:14px"><h2 style="margin-top:0">Résultat du mois <small>· Directeur</small></h2>
+   <div class="note" style="margin-top:0"><b>Pub totale du mois</b> (en dollars, du ${lab(st)} au ${lab(en)})</div>
+   <div class="inl"><input id="pubm" type="number" inputmode="decimal" placeholder="Total de la pub en dollars" value="${A.pubM||''}" style="flex:1"><button id="pubmok">OK</button></div>
+   <div class="note">${A.pubM?`Total du mois utilisé : ${A.pubM} $ × ${CFG.taux} = ${fmt(A.pub)}. (Pubs saisies jour par jour : ${fmt(A.pubJours)}.) Videz la case pour revenir aux pubs journalières.`:`Sans total, le calcul prend les pubs saisies jour par jour : ${fmt(A.pubJours)}${CFG.pubDef?' ('+CFG.pubDef+' $ par défaut les jours non saisis)':''}.`}</div>
    <div class="grid">
    <div class="cell"><div>Marge brute</div><div>${fmt(A.marge)}</div></div>
-   <div class="cell"><div>Pub</div><div>${fmt(A.pub)}</div></div>
+   <div class="cell"><div>Pub${A.pubM?' (total du mois)':''}</div><div>${fmt(A.pub)}</div></div>
    <div class="cell"><div>Dépenses${A.depBen!==A.dep?' (hors ration)':''}</div><div>${fmt(A.depBen)}</div></div>
    <div class="cell"><div>Charges fixes (${A.jours} j)</div><div>${fmt(A.fixes)}</div></div>
    ${A.donN?`<div class="cell"><div>Dons : ${A.donN} paire${A.donN>1?'s':''}</div><div>${fmt(A.donCost)}</div></div>`:''}
@@ -1555,9 +1695,10 @@ function vMois(){
   ${Object.keys(A.cats).length?Object.entries(A.cats).map(([k,v])=>`<div class="row"><div class="l"><b>${esc(k)}</b></div><div class="p">${fmt(v)}</div></div>`).join(''):'<div class="empty">Aucune dépense.</div>'}
   <button class="btn" id="cpm">Copier le bilan du mois pour WhatsApp</button>`;
   $('bv').onclick=e=>{const b=e.target.closest('button');if(b&&!b.classList.contains('on'))vBilan()};
+  if($('pubmok'))$('pubmok').onclick=()=>{const v=num($('pubm').value);if(v>0)DIR.pubMois[pk]=v;else delete DIR.pubMois[pk];saveDir();toast(v>0?'Pub du mois enregistrée':'Retour aux pubs journalières');vMois()};
   $('pp').onclick=()=>{MP--;vMois()};$('pn').onclick=()=>{if(MP<0){MP++;vMois()}};
   $('cpm').onclick=()=>{let t=`*BILAN DU MOIS - ROYAUM' DES CHAUSSURES*\nDu ${lab(st)} au ${lab(en)}\n\nArticles vendus : ${A.nb}\nVentes de chaussures : ${fmt(A.ca)}\nEspèces : ${fmt(A.cash)} / OM : ${fmt(A.om)} / Moov : ${fmt(A.moov)} / Wave : ${fmt(A.wave)}\nDépenses : ${fmt(A.dep)}\nRemises vendeuses : ${fmt(A.remVend)} / promo : ${fmt(A.remPromo)}\nAvantages fidélité : ${A.bonN} (${fmt(A.bon)}${A.cadN?' + '+A.cadN+' cadeau(x)':''})\nReçus : ${A.rec.env} WhatsApp, ${A.rec.sms} SMS, ${A.rec.sans} sans téléphone, ${A.rec.non} non envoyés\nÉcarts de caisse : ${A.ecarts.length?A.ecarts.map(x=>(x.ecart<0?'-':'+')+fmt(Math.abs(x.ecart))).join(', '):'aucun'}`;
-    if(isDir())t+=`\n\nMarge brute : ${fmt(A.marge)}\nPub : ${fmt(A.pub)}\nDépenses${A.depBen!==A.dep?' (hors ration)':''} : ${fmt(A.depBen)}\nCharges fixes : ${fmt(A.fixes)}\n*Bénéfice net : ${fmt(A.net)}* (${A.obj?Math.round(A.net/A.obj*100):0} % de l'objectif)`;
+    if(isDir())t+=`\n\nMarge brute : ${fmt(A.marge)}\nPub${A.pubM?' (total du mois, '+A.pubM+' $)':''} : ${fmt(A.pub)}\nDépenses${A.depBen!==A.dep?' (hors ration)':''} : ${fmt(A.depBen)}\nCharges fixes : ${fmt(A.fixes)}\n*Bénéfice net : ${fmt(A.net)}* (${A.obj?Math.round(A.net/A.obj*100):0} % de l'objectif)`;
     t+='\n\n*Par vendeuse*\n'+(Object.entries(A.ven).sort((a,b)=>b[1].ca-a[1].ca).map(([n,x])=>`- ${n} : ${x.n} articles, ${fmt(x.ca)}`).join('\n')||'-');copy(t)};
 }
 /* ---- Restauration d'un téléphone de boutique (envoyé par le Directeur) ---- */
@@ -1585,13 +1726,13 @@ function vAchats(){
   <button class="btn ghost" id="impa">Charger un fichier de prix d'achat</button>
   <input id="aq" type="search" placeholder="Chercher" style="margin-top:10px"><div id="al"></div>`;
   const names=()=>[...new Set(CAT.map(m=>m.n).concat(Object.keys(DIR.pa)))].sort((a,b)=>a.localeCompare(b,'fr'));
-  const draw=()=>{const q=norm($('aq').value.trim());$('al').innerHTML=names().filter(n=>!q||norm(n).includes(q)).map(n=>{const m=CAT.find(x=>x.n===n);return`<div class="row"><div class="l"><b>${esc(n)}</b><span>${m&&m.p?'vente '+fmt(m.p)+(DIR.pa[n]?' · marge '+fmt(m.p-DIR.pa[n]):''):''}</span></div><input type="number" inputmode="numeric" data-n="${esc(n)}" value="${DIR.pa[n]||''}" placeholder="Achat" style="flex:0 0 110px;text-align:right;padding:8px;${DIR.pa[n]?'':'border-color:var(--gold)'}"></div>`}).join('')};
+  const draw=()=>{const q=norm($('aq').value.trim());$('al').innerHTML=names().filter(n=>!q||norm(n).includes(q)).map(n=>{const m=CAT.find(x=>x.n===n);return`<div class="row"><div class="l"><b>${esc(n)}</b><span>${m&&m.p?'vente '+fmt(m.p)+(paOf(n)?' · marge '+fmt(m.p-paOf(n)):''):''}${!DIR.pa[n]&&paBase(n)?' · achat de « '+esc(baseName(n))+' » : '+fmt(paBase(n)):''}</span></div><input type="number" inputmode="numeric" data-n="${esc(n)}" value="${DIR.pa[n]||''}" placeholder="${!DIR.pa[n]&&paBase(n)?fmt(paBase(n)):'Achat'}" style="flex:0 0 110px;text-align:right;padding:8px;${DIR.pa[n]||paBase(n)?'':'border-color:var(--gold)'}"></div>`}).join('')};
   $('aq').oninput=draw;draw();$('prxA').onclick=()=>askPin(sheetPrix,true);
   $('al').onchange=e=>{const i=e.target;if(!i.dataset.n)return;askPin(()=>{const v=num(i.value);if(v)DIR.pa[i.dataset.n]=v;else delete DIR.pa[i.dataset.n];saveDir();toast("Prix d'achat enregistré");draw()})};
   const g=grille(),G=Object.entries(g).sort((a,b)=>a[0].localeCompare(b[0],'fr'));
   $('al').insertAdjacentHTML('afterend',`<h2>Remises automatiques <small>· calculées sur vos prix d'achat</small></h2>
   <p class="note">1 paire pour un nouveau client : aucune remise. Dès 2 paires, remise sur chaque paire selon le client : <b>nouveau 16 %</b>, <b>⭐ fidèle 20 %</b>, <b>👑 Royal 26 %</b> du bénéfice, arrondi à 250 F. Le bénéfice ne descend jamais sous 4 000 F par paire. Exemple : paire à 20 000 F achetée 12 000 F → 1 250 / 1 500 / 2 000 F par paire.</p>
-  ${G.length?G.map(([n,[vp,bn,nw]])=>{const m=CAT.find(x=>x.n===n);return`<div class="row"><div class="l"><b>${esc(n)}</b><span>${fmt(m.p)} · gain ${fmt(m.p-DIR.pa[n])}</span></div><div class="p" style="font-size:.86rem;text-align:right">${vp?`Nouv. −${fmt(nw)}<br>⭐ −${fmt(bn)}<br>👑 −${fmt(vp)}`:'<span style="color:var(--muted)">aucune remise</span>'}</div></div>`}).join(''):'<div class="empty">Remplissez les prix d\'achat pour calculer la grille.</div>'}
+  ${G.length?G.map(([n,[vp,bn,nw]])=>{const m=CAT.find(x=>x.n===n);return`<div class="row"><div class="l"><b>${esc(n)}</b><span>${fmt(m.p)} · gain ${fmt(m.p-paOf(n))}</span></div><div class="p" style="font-size:.86rem;text-align:right">${vp?`Nouv. −${fmt(nw)}<br>⭐ −${fmt(bn)}<br>👑 −${fmt(vp)}`:'<span style="color:var(--muted)">aucune remise</span>'}</div></div>`}).join(''):'<div class="empty">Remplissez les prix d\'achat pour calculer la grille.</div>'}
   <button class="btn gold" id="gsend">Envoyer les prix et les remises à la boutique</button>
   <p class="note">À refaire après chaque changement de prix de vente ou de prix d'achat.</p>`);
   $('gsend').onclick=()=>askPin(sendGrille);
@@ -1601,7 +1742,7 @@ function vAchats(){
 }
 
 function sheetFam(){
-  const L=CAT.filter(m=>DIR.pa[m.n]&&m.p&&!isAcc(m)).sort((a,b)=>a.n.localeCompare(b.n,'fr'));let rel='Famille';
+  const L=CAT.filter(m=>paOf(m.n)&&m.p&&!isAcc(m)).sort((a,b)=>a.n.localeCompare(b.n,'fr'));let rel='Famille';
   sheet(`<h2 style="margin-top:0">👨‍👩‍👧 Prix famille / ami</h2>
   <p class="note">Jusqu'à 3 000 F de moins que le prix normal, et toujours au moins 1 500 F au-dessus de votre prix d'achat. Le message parle seulement de « prix limite », jamais du prix d'achat.</p>
   <h2>Pour qui ?</h2><div class="seg" style="grid-template-columns:1fr 1fr" id="frel"><button data-v="Famille" class="on">Famille</button><button data-v="Ami">Ami</button></div>
@@ -1612,12 +1753,12 @@ function sheetFam(){
   <h2>Nombre de paires</h2><input id="fq" type="number" inputmode="numeric" value="1">
   <button class="btn gold" id="fok">Créer le code</button><button class="btn ghost" id="fno">Annuler</button>`);
   const show=()=>{const m=CAT.find(x=>x.n===$('fm').value);if(!m){$('fres').innerHTML='';return}
-    const d=famDisc(m.p-DIR.pa[m.n]);$('fres').innerHTML=d?`<div class="alert k">Prix ${rel.toLowerCase()} : ${fmt(m.p-d)} <span style="font-weight:400">(au lieu de ${fmt(m.p)}, soit −${fmt(d)})</span></div>`:`<div class="alert o">Ce modèle est déjà au plus près du prix d'achat : pas de réduction possible.</div>`};
+    const d=famDisc(m.p-paOf(m.n));$('fres').innerHTML=d?`<div class="alert k">Prix ${rel.toLowerCase()} : ${fmt(m.p-d)} <span style="font-weight:400">(au lieu de ${fmt(m.p)}, soit −${fmt(d)})</span></div>`:`<div class="alert o">Ce modèle est déjà au plus près du prix d'achat : pas de réduction possible.</div>`};
   segH('frel',v=>{rel=v;show()});$('fm').onchange=show;$('fno').onclick=closeModal;
   $('fok').onclick=async()=>{
     const m=CAT.find(x=>x.n===$('fm').value),nom=($('fnom').value||'').trim(),q=Math.max(1,Math.round(num($('fq').value)));
     if(!nom)return toast('Nom de la personne ?',1);if(!m)return toast('Choisissez le modèle',1);
-    const d=famDisc(m.p-DIR.pa[m.n]);if(!d)return toast('Pas de réduction possible sur ce modèle',1);
+    const d=famDisc(m.p-paOf(m.n));if(!d)return toast('Pas de réduction possible sur ce modèle',1);
     const c='F'+String(Math.floor(1000+Math.random()*9000)),ex=new Date();ex.setDate(ex.getDate()+30);const exp=ex.toLocaleDateString('fr-CA');
     const x={c,m:m.n,prix:m.p-d,p:m.p,nom,rel,q,exp};
     const raw=await pack(x),sig=hash(CFG.pin+raw);
@@ -1638,7 +1779,7 @@ function sheetFam(){
     $('f3').onclick=closeModal;
   };
 }
-function grille(){const g={};CAT.forEach(m=>{const pa=DIR.pa[m.n];if(!pa||!m.p||m.p<=pa||isAcc(m))return;g[m.n]=[vipT(m.p-pa),tier(m.p-pa),tierN(m.p-pa)]});return g}
+function grille(){const g={};CAT.forEach(m=>{const pa=paOf(m.n);if(!pa||!m.p||m.p<=pa||isAcc(m))return;g[m.n]=[vipT(m.p-pa),tier(m.p-pa),tierN(m.p-pa)]});return g}
 async function sendGrille(){
   try{const g=grille();if(!Object.keys(g).length&&!nMods())return toast("Ajoutez d'abord les prix d'achat",1);
     const raw=await pack({v:2,g,p:DIR.prixMod}),sig=hash(CFG.pin+raw);
@@ -1654,7 +1795,7 @@ function vReglages(){
   <h2>Seuil d'alerte du stock</h2><div class="note">Orange quand il reste ce nombre de paires ou moins, rouge à zéro.</div>
   <div class="inl"><input id="seuil" type="number" inputmode="numeric" value="${CFG.seuil}" style="flex:1"><button id="seuilok">OK</button></div>
   ${isDir()?`<h2>Pub et objectif</h2>
-  <div class="grid"><div><div class="note">Taux F CFA / $</div><input id="taux" type="number" value="${CFG.taux}"></div><div><div class="note">Charges fixes / jour</div><input id="fixes" type="number" value="${fixesOf(today())}"></div><div><div class="note">À partir du</div><input id="fxd" type="date" value="${today()}"></div><div><div class="note">Objectif / jour</div><input id="obj" type="number" value="${CFG.objectif}"></div></div>
+  <div class="grid"><div><div class="note">Taux F CFA / $</div><input id="taux" type="number" value="${CFG.taux}"></div><div><div class="note">Charges fixes / jour</div><input id="fixes" type="number" value="${fixesOf(today())}"></div><div><div class="note">À partir du</div><input id="fxd" type="date" value="${today()}"></div><div><div class="note">Objectif / jour</div><input id="obj" type="number" value="${CFG.objectif}"></div><div><div class="note">Pub par défaut ($ / jour)</div><input id="pdef" type="number" inputmode="decimal" value="${CFG.pubDef||''}"></div></div>
   <button class="btn" id="dirok">Enregistrer</button>
   <div class="note"><b>Charges fixes</b><br>${fxHist()}</div>
   ${CFG.rationDu?`<div class="note">Depuis le ${shortDate(CFG.rationDu)}, la ration notée dans les dépenses sort de la caisse mais ne réduit plus le bénéfice : elle est comprise dans la charge fixe.</div>`:''}`:`
@@ -1670,17 +1811,18 @@ function vReglages(){
   <button class="btn ghost" id="exp">Envoyer / sauvegarder toutes les données</button>
   <button class="btn ghost" id="rest">Restaurer une sauvegarde (code Directeur)</button>`}
   ${isDir()?`<h2>Effacer des données d'essai</h2><div class="note">Les prix et les prix d'achat sont gardés.</div><input id="delD" type="date" value="${today()}" style="margin-top:8px"><button class="btn ghost" id="delDay">Effacer ce jour</button><button class="btn ghost" id="delAll" style="border-color:var(--bad);color:var(--bad)">Effacer toutes les ventes et dépenses</button>`:''}
+  ${isDir()?syReglageHtml():''}
   ${isDir()?'<h2>Nouveau téléphone de boutique</h2><div class="note">Si le téléphone de la boutique est perdu ou changé : installez l\'application dessus en mode Boutique, puis envoyez-lui ce lien.</div><button class="btn ghost" id="rest2">Envoyer toutes les données à la boutique</button>':''}
   <h2>Code du Directeur</h2><button class="btn ghost" id="pin">Changer le code</button>
   <p class="note" style="margin-top:24px">Royaum' des Comptes · fonctionne sans connexion. Les données restent dans ce téléphone : envoyez-les chaque soir au Directeur, cela sert aussi de sauvegarde.</p>`;
   $('seuilok').onclick=()=>askPin(()=>{CFG.seuil=Math.max(0,num($('seuil').value));saveCfg();toast('Seuil enregistré')});
   $('pin').onclick=()=>askPin(()=>{const a=prompt('Nouveau code (4 chiffres ou plus) :');if(!a||a.trim().length<4)return toast('Code non changé',1);if(prompt('Répéter le nouveau code :')!==a)return toast('Codes différents',1);CFG.pin=hash(a.trim());saveCfg();toast('Code changé')});
-  if(isDir())$('rest2').onclick=()=>askPin(restoreLink);
+  if(isDir()){$('rest2').onclick=()=>askPin(restoreLink);syReglageBind()}
   if(isDir()){
     $('delDay').onclick=()=>askPin(()=>{const d=$('delD').value;if(!d)return;if(!confirm('Effacer toutes les ventes, dépenses et clôtures du '+longDate(d)+' sur CE téléphone ?'))return;localStorage.removeItem('rdc:jour:'+d);delete DIR.pub[d];saveDir();toast('Jour effacé ✓')});
     $('delAll').onclick=()=>askPin(()=>{if(!confirm('Effacer TOUTES les ventes, dépenses et clôtures sur ce téléphone ? Les prix et prix d\'achat restent.'))return;S.keys('jour:').forEach(k=>localStorage.removeItem('rdc:'+k));DIR.pub={};DIR.recu=null;saveDir();toast('Données effacées ✓');go('bilan')});
   }
-  if(isDir())$('dirok').onclick=()=>askPin(()=>{CFG.taux=num($('taux').value)||637;{const v=num($('fixes').value),fd=$('fxd').value||today();if(v>0&&v!==fixesOf(fd)){CFG.fixesHist=(CFG.fixesHist||[]).filter(x=>x.d!==fd);CFG.fixesHist.push({d:fd,v})}}CFG.objectif=num($('obj').value)||1;saveCfg();toast('Enregistré');vReglages()});
+  if(isDir())$('dirok').onclick=()=>askPin(()=>{CFG.taux=num($('taux').value)||637;{const v=num($('fixes').value),fd=$('fxd').value||today();if(v>0&&v!==fixesOf(fd)){CFG.fixesHist=(CFG.fixesHist||[]).filter(x=>x.d!==fd);CFG.fixesHist.push({d:fd,v})}}CFG.objectif=num($('obj').value)||1;CFG.pubDef=num($('pdef').value);saveCfg();toast('Enregistré');vReglages()});
   else{
     $('bok').onclick=()=>askPin(()=>{CFG.envoiClient=num($('ec').value);CFG.envoiCout=num($('eo').value);const v=$('vds').value.split(',').map(s=>s.trim()).filter(Boolean);if(v.length)CFG.vendeuses=v;CFG.alerte=($('alt').value||'').replace(/\D/g,'');CFG.chaine=($('chn').value||'').trim();CFG.telB=($('telb').value||'').trim();saveCfg();toast('Réglages enregistrés')});
     $('exp').onclick=exportFile;
@@ -1695,6 +1837,12 @@ if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catc
 if(!CFG.mode||!CFG.pin)vSetup();else go(isDir()?'bilan':'vendre');
 /* Chargement des prix d'achat par lien (téléphone du Directeur seulement) */
 function hashImport(){
+if(location.hash.startsWith('#sync=')){const raw=location.hash.slice(6);history.replaceState(null,'',location.pathname);
+  if(!CFG.mode)return toast("Configurez d'abord ce téléphone en mode Boutique",1);
+  if(isDir())return toast('Ce lien est pour le téléphone de la boutique',1);
+  const i=raw.lastIndexOf('.'),u=decodeURIComponent(raw.slice(0,i)),k=raw.slice(i+1);
+  if(!/^https:\/\//.test(u)||unb64u(k).length!==32)return toast('Lien de clé illisible',1);
+  askPin(()=>{S.set('syncUrl',u);S.set('syncKey',k);S.set('syncSent',{});S.set('syncCat',null);SYK=null;toast('Synchronisation activée 🔒 : les données partent toutes seules');syncPush(true);syStart()},true);return}
 if(location.hash.startsWith('#r=')){
   if(!CFG.mode)return toast("Configurez d'abord ce téléphone en mode Boutique",1);
   const raw=location.hash.slice(3);history.replaceState(null,'',location.pathname);
@@ -1738,7 +1886,7 @@ if(location.hash.startsWith('#pa=')){
     catch(e){toast('Lien illisible',1)}}),500)}
   else toast("Ce lien est réservé au téléphone du Directeur",1);
 }}
-hashImport();window.addEventListener('hashchange',hashImport);
+hashImport();window.addEventListener('hashchange',hashImport);syStart();
 </script>
 <!-- ===== Écran client (télé) : la télé parle, les vendeuses ne font que toucher ===== -->
 <style>
