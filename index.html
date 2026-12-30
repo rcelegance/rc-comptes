@@ -248,8 +248,19 @@ function checkFam(c,m){const A=S.get('fam',{}),x=A[c];
   if(m&&x.m!==m.n)return 'Ce code est pour le modèle '+x.m+'.';
   return ''}
 const LVL={vip:'👑 Client Royal',fid:'⭐ Client fidèle',ami:"🤝 Bon d'un ami"};
-function clientStats(tel){let n=0,any=0,last=null;const lim=new Date();lim.setDate(lim.getDate()-365);const L=lim.toLocaleDateString('fr-CA');
-  S.keys('jour:').forEach(k=>{const d=k.slice(5);if(d<L)return;getDay(d).ventes.forEach(v=>{if(v.client===tel&&!v.acc&&(v.recu==='envoye'||v.recu==='sms')){any+=v.qte;if(v.prixVendu>=PMIN)n+=v.qte;if(!last||d>last)last=d}})});return{n,any,last}}
+/* clé client : les 8 chiffres d'un numéro du Burkina, quelle que soit l'écriture (+226, 00226, espaces) */
+function tkey(s){let t=String(s||'').replace(/\D/g,'');if(t.startsWith('00'))t=t.slice(2);if(t.length===11&&t.startsWith('226'))t=t.slice(3);return t}
+/* un reçu sert de bon fidélité s'il contient au moins une chaussure qui n'est ni promo, ni petit prix, ni offre en lot, ni accessoire */
+function bonOk(items){return items.some(v=>!v.acc&&!v.petit&&!v.prixPromo&&!v.lot)}
+function clientStats(tel){const K=tkey(tel);let n=0,any=0,last=null;const lim=new Date();lim.setDate(lim.getDate()-365);const L=lim.toLocaleDateString('fr-CA'),loc=new Set();
+  S.keys('jour:').forEach(k=>{const d=k.slice(5);loc.add(d);if(d<L)return;getDay(d).ventes.forEach(v=>{if(v.client&&tkey(v.client)===K&&!v.acc&&(v.recu==='envoye'||v.recu==='sms')){any+=v.qte;if(v.prixVendu>=PMIN)n+=v.qte;if(!last||d>last)last=d}})});
+  /* achats connus du Directeur (carnet reçu avec le lien des prix) : comptés pour les jours absents de ce téléphone */
+  const B=(S.get('cliBook',{})||{})[K];if(Array.isArray(B))B.forEach(([d,a,p])=>{if(d<L||loc.has(d))return;any+=a||0;n+=p||0;if(!last||d>last)last=d});
+  return{n,any,last}}
+/* carnet des anciens clients (365 jours), construit à partir des ventes de ce téléphone */
+function cliBook(){const lim=new Date();lim.setDate(lim.getDate()-365);const L=lim.toLocaleDateString('fr-CA'),B={};
+  S.keys('jour:').forEach(k=>{const d=k.slice(5);if(d<L)return;const per={};getDay(d).ventes.forEach(v=>{if(!v.client||v.acc||!(v.recu==='envoye'||v.recu==='sms'))return;const K=tkey(v.client),x=per[K]||(per[K]=[0,0]);x[0]+=v.qte||0;if(v.prixVendu>=PMIN)x[1]+=v.qte||0});
+    Object.entries(per).forEach(([K,x])=>(B[K]||(B[K]=[])).push([d,x[0],x[1]]))});return B}
 const ACC=['chaussette','cirage','chausse-pied','ceinture cuir','ceinture simple'];
 const isAcc=m=>ACC.includes(norm(m.n));
 function checkBon(no){
@@ -257,6 +268,7 @@ function checkBon(no){
   if(GRP&&GRP.no===no)return 'Ce reçu est celui de la vente en cours';
   for(const k of S.keys('jour:')){const d=k.slice(5),v=getDay(d).ventes.find(x=>x.recuNo===no);
     if(v){if(v.recu!=='envoye'&&v.recu!=='sms')return "Ce reçu n'a pas été envoyé au client : bon non valable";
+      if(!bonOk(getDay(d).ventes.filter(x=>x.recuNo===no)))return 'Ce reçu était un petit prix ou une promo : il ne sert pas de bon';
       const lim=new Date(d+'T12:00:00');lim.setDate(lim.getDate()+365);
       if(new Date()>lim)return 'Bon expiré depuis le '+lim.toLocaleDateString('fr-FR');
       return ''}}
@@ -720,9 +732,25 @@ function recuData(items,d,np){
     else if(np>0)st=`⭐ Votre fidélité : ${np} paire${np>1?'s':''} sur ${VIP} pour devenir Client Royal.`}
   return{tot,pay,eco,st}}
 function txtRecu(items,no,d,np){
-  let t=`Merci d'être passé au Royaum' des Chaussures 🙏\nVotre reçu arrive juste après. Gardez-le, c'est votre bon fidélité.`;
-  if(CFG.chaine)t+=`\n👉 Nos nouveautés et promos : ${CFG.chaine}`;
-  return t;
+  const R=recuData(items,d,np),last=items[items.length-1],bon=bonOk(items);
+  const L=['👑 *RC ELEGANCE*',"_Royaum' des Chaussures_",'','Bonjour 👋',"Merci pour votre achat, c'est un plaisir de vous chausser !",'',
+    `🧾 *REÇU N° ${recuNo(no)}*`,`📅 ${shortDate(d)} · ${last.heure}`,''];
+  items.forEach(v=>{L.push(`👞 ${v.qte>1?v.qte+' × ':''}${v.modele}${v.taille?' (P.'+v.taille+')':''} : ${fmt(v.total)}`);
+    if(v.av&&v.av.mode==='cadeau')L.push(`    🎁 Cadeau offert : ${v.av.cadeau}${v.av.n>1?' ×'+v.av.n:''}`)});
+  items.forEach(v=>{if(v.frais)L.push(`🚚 ${v.canal==='envoi'?"Frais d'envoi":'Frais de livraison'} : ${fmt(v.frais)}`)});
+  L.push('━━━━━━━━━━━━',`💰 *TOTAL PAYÉ : ${fmt(R.tot)}*`,`💳 ${R.pay}`);
+  if(R.eco)L.push(`🎉 Vous avez économisé ${fmt(R.eco)}`);
+  if(R.st)L.push('',R.st);
+  L.push('');
+  if(bon)L.push(`🎁 *VOTRE BON FIDÉLITÉ N° ${recuNo(no)}*`,`_Valable jusqu'au ${finBon(d)}_`,'',
+    'À votre prochain achat, donnez simplement votre numéro WhatsApp. Notre logiciel vous reconnaît et *calcule tout seul votre avantage*. Vous voyez votre prix final tout de suite, sans discussion.','',
+    '✨ Plus vous revenez, plus votre avantage grandit.','👥 Partagez ce bon avec un ami : il sera gâté lui aussi.','','_Les promos et les petits prix sont déjà au plus bas prix : pas de remise en plus._');
+  else L.push(`🙏 *Merci !* Vous avez profité d'un *${items.some(v=>v.petit)?'petit prix':'prix promo'}* : ${items.filter(v=>!v.acc).length>1?'ces paires sont':'cette paire est'} déjà au plus bas prix de la boutique.`);
+  L.push('',`🔄 Échange possible jusqu'au *${finEchange(d)}*, chaussure intacte, avec ce reçu.`,'','📍 Zone 1, Bd des Tansoba, après la station Otam');
+  if(CFG.telB)L.push(`📞 *${CFG.telB}*`);
+  if(CFG.chaine)L.push(`📢 Nos nouveautés et cadeaux : ${CFG.chaine}`);
+  L.push('','_Votre reçu en image arrive juste après_ 📩');
+  return L.join('\n');
 }
 /* Reçu en image (PNG) : s'affiche directement dans WhatsApp, rien à télécharger */
 function drawRecu(items,no,d,np){
@@ -753,20 +781,25 @@ function drawRecu(items,no,d,np){
   y=wrap('Paiement : '+R.pay,P,y,W-2*P,'26px '+SAN,MU,34);
   if(R.eco){y+=14;x.fillStyle='#E6F4EC';x.fillRect(P,y,W-2*P,64);T('🎉 Vous avez économisé '+fmt(R.eco),W/2,y+43,'bold 30px '+SAN,OK,'center');y+=88}else y+=20;
   if(R.st){y=wrap(R.st,P,y+10,W-2*P,'bold 28px '+SAN,NAV,38);y+=6}
-  /* bon fidélité */
-  const B=['• Votre prochaine paire : jusqu\'à 2 000 F de réduction ou un cadeau.','• Dès 2 paires achetées ensemble : réduction sur chaque paire.','• 4 paires de 15 000 F ou plus en 1 an = Client Royal : jusqu\'à 3 000 F par paire.','• Offrez ce reçu à un ami : il gagne lui aussi sur sa paire (1 fois).','À la caisse, donnez votre numéro WhatsApp ou le n° du bon.'];
-  const y0=y+10;let yy=y0+60;x.font='26px '+SAN;
-  const cnt=t=>{let n=0,line='';for(const w of t.replace(/(\d) (?=\d{3}\b)/g,'$1\u00a0').replace(/ F\b/g,'\u00a0F').split(' ')){const tt=line?line+' '+w:w;if(x.measureText(tt).width>W-2*P-60&&line){n++;line=w}else line=tt}return n+1};
-  const hB=60+50+52+B.reduce((a,t)=>a+cnt(t)*34,0)+30;
-  x.fillStyle=GL;x.fillRect(P,y0,W-2*P,hB);x.fillStyle=GOLD;x.fillRect(P,y0,W-2*P,6);x.strokeStyle=GOLD;x.lineWidth=3;x.strokeRect(P,y0,W-2*P,hB);
-  T('CE REÇU EST VOTRE BON FIDÉLITÉ',W/2,yy,'bold 32px '+SAN,GOLD,'center');yy+=50;
-  T(`Bon n° ${recuNo(no)} · valable jusqu'au ${finBon(d)}`,W/2,yy,'bold 28px '+SAN,NAV,'center');yy+=52;
-  B.forEach(t=>{yy=wrap(t,P+30,yy,W-2*P-60,'26px '+SAN,NAV,34)});
-  y=y0+hB+30;
-  /* règle des promos et petits prix */
-  const A='Pas de réduction sur les chaussures en PROMO ni sur les PETITS PRIX : elles sont déjà au prix le plus bas. La boutique les signale en magasin et sur sa page Facebook.';
-  x.font='bold 26px '+SAN;const hA=36+cnt(A)*34+14;x.fillStyle='#FFF1DF';x.fillRect(P,y,W-2*P,hA);x.fillStyle='#C46A00';x.fillRect(P,y,8,hA);
-  wrap(A,P+30,y+42,W-2*P-60,'bold 26px '+SAN,'#8A4A00',34);y+=hA+50;
+  /* bon fidélité (sans montant : le logiciel calcule l'avantage à la caisse) ou simple merci pour un petit prix */
+  const bon=bonOk(items),pp=items.some(v=>v.petit);
+  const B=bon?[
+    {t:'Merci pour votre confiance ! Chez RC Elegance, un client qui revient est toujours récompensé.',f:'26px '+SAN,c:NAV,g:18},
+    {t:'Comment ça marche ?',f:'bold 27px '+SAN,c:GOLD,g:6},
+    {t:'À votre prochain achat, donnez simplement votre numéro WhatsApp ou ce n° de bon. Notre logiciel vous reconnaît et calcule tout seul votre avantage selon le modèle choisi. Vous voyez tout de suite votre prix final, sans discussion.',f:'26px '+SAN,c:NAV,g:18},
+    {t:'✨ Plus vous revenez, plus votre avantage grandit.',f:'bold 26px '+SAN,c:NAV,g:8},
+    {t:'👥 Offrez ce bon à un ami : il sera lui aussi gâté sur sa première paire.',f:'bold 26px '+SAN,c:NAV,g:18},
+    {t:'Les promos et les petits prix sont déjà au prix le plus bas : ils n\'ont pas de remise en plus.',f:'italic 24px '+SAN,c:'#8A4A00',g:0}]
+   :[{t:`Vous avez profité d'un ${pp?'petit prix':'prix promo'} : ${items.filter(v=>!v.acc).length>1?'ces paires sont':'cette paire est'} déjà au plus bas prix de la boutique.`,f:'26px '+SAN,c:NAV,g:14},
+    {t:'Revenez nous voir : nos nouveautés et nos promos sont annoncées sur notre chaîne WhatsApp.',f:'26px '+SAN,c:NAV,g:0}];
+  const cnt=(t,f)=>{x.font=f;let n=0,line='';for(const w of t.replace(/(\d) (?=\d{3}\b)/g,'$1\u00a0').replace(/ F\b/g,'\u00a0F').split(' ')){const tt=line?line+' '+w:w;if(x.measureText(tt).width>W-2*P-60&&line){n++;line=w}else line=tt}return n+1};
+  const y0=y+10,hB=62+(bon?50:0)+34+B.reduce((a,b)=>a+cnt(b.t,b.f)*34+b.g,0)+20;
+  x.fillStyle=GL;x.fillRect(P,y0,W-2*P,hB);x.fillStyle=GOLD;x.fillRect(P,y0,W-2*P,8);x.strokeStyle=GOLD;x.lineWidth=3;x.strokeRect(P,y0,W-2*P,hB);
+  let yy=y0+62;T(bon?'🎁 VOTRE BON FIDÉLITÉ':'MERCI POUR VOTRE ACHAT 🙏',W/2,yy,'bold 34px '+SER,GOLD,'center');
+  if(bon){yy+=50;T(`Bon n° ${recuNo(no)} · valable jusqu'au ${finBon(d)}`,W/2,yy,'bold 27px '+SAN,NAV,'center')}
+  yy+=34;x.fillStyle=GOLD;x.fillRect(W/2-60,yy-14,120,3);yy+=26;
+  B.forEach(b=>{yy=wrap(b.t,P+30,yy,W-2*P-60,b.f,b.c,34)+b.g});
+  y=y0+hB+62;
   y=wrap(`Échange possible jusqu'au ${finEchange(d)} (7 jours), chaussure intacte, avec ce reçu.`,P,y,W-2*P,'26px '+SAN,MU,34);y+=24;
   /* pied */
   x.fillStyle=NAV;x.fillRect(0,y,W,170);x.fillStyle=GOLD;x.fillRect(0,y,W,6);
@@ -784,7 +817,7 @@ function txtSms(items,no,d,np){
   return `RC ELEGANCE - Recu ${recuNo(no)} du ${shortDate(d)} ${last.heure}\n`+
     items.map(v=>`${v.qte>1?v.qte+'x ':''}${v.modele}${v.taille?' P'+v.taille:''} ${n(v.total)}`).join(', ')+
     (items.some(v=>v.frais)?`, frais ${n(items.reduce((a,v)=>a+(v.frais||0),0))}`:'')+
-    `\nTotal ${n(tot)} (${L.map(([,l])=>l).join('+')})\nMerci ! Echange jusqu'au ${finEchange(d)} (7 jours), chaussure intacte, avec ce recu. ${(()=>{const e=items.reduce((a,v)=>a+(v.av&&v.av.mode==='remise'?v.av.remise:0)+(v.retro||0),0);return e?'Economie '+n(e)+'. ':''})()}Bon fidelite: jusqu'a 2000F ou un cadeau sur votre prochaine paire, jusqu'au ${finBon(d)} (sauf promos et petits prix).${np?(np>=VIP?' Client Royal: jusqu\'a 3000F par paire.':' Encore '+(VIP-np)+' paire(s) pour devenir Client Royal.'):''}${CFG.telB?' Tel '+CFG.telB:''}`;
+    `\nTotal ${n(tot)} (${L.map(([,l])=>l).join('+')})\nMerci ! Echange jusqu'au ${finEchange(d)} (7 jours), chaussure intacte, avec ce recu. ${(()=>{const e=items.reduce((a,v)=>a+(v.av&&v.av.mode==='remise'?v.av.remise:0)+(v.retro||0),0);return e?'Economie '+n(e)+'. ':''})()}${bonOk(items)?`Bon fidelite n ${recuNo(no)} valable jusqu'au ${finBon(d)}: a votre prochain achat, donnez votre numero, notre logiciel calcule votre avantage (sauf promos et petits prix).`:'Merci pour votre achat a petit prix.'}${bonOk(items)&&np?(np>=VIP?' Vous etes Client Royal.':' Encore '+(VIP-np)+' paire(s) pour devenir Client Royal.'):''}${CFG.telB?' Tel '+CFG.telB:''}`;
 }
 function setRecu(g,etat,tel){
   const o=getDay(g.d);o.ventes.forEach(v=>{if(v.grp===g.id){v.recu=etat;if(tel)v.client=tel}});putDay(g.d,o);
@@ -805,7 +838,7 @@ function sheetRecu(g){
   <button class="btn ghost" id="rnone" ${lock?'hidden':''}>Client sans téléphone</button>`,1);
   if(!lock){$('rtel').focus();$('rtel').oninput=()=>rcliShow(g);rcliShow(g)}
   else $('rcli').innerHTML=`<div class="alert" style="background:var(--goldl);color:var(--ink)">${LVL[g.lvl]} ✓ <span style="font-weight:400">· remise appliquée sur ce reçu</span></div>`;
-  $('rsend').textContent='Envoyer le reçu sur WhatsApp (message + image)';
+  $('rsend').textContent='Envoyer le reçu sur WhatsApp';
   $('rsend').onclick=()=>{
     const tel=telWa($('rtel').value);if(!tel){toast('Numéro incomplet : 8 chiffres',1);$('rtel').focus();return}
     setRecu(g,'envoye',tel);const np=clientStats(tel).n,msg=txtRecu(items,g.no,g.d,np);S.set('recuImg',{d:g.d,id:g.id,no:g.no,np,tel});closeModal();vVendre();
@@ -850,7 +883,7 @@ function applyCli(g,tel,lvl,n){const o=getDay(g.d),P=cliDiff(g,lvl);let rest=P.d
 /* ---- 2e étape : l'image du reçu, dans la discussion ouverte par le message ---- */
 function sheetImg(p){
   const items=getDay(p.d).ventes.filter(v=>v.grp===p.id);if(!items.length){S.set('recuImg',null);return}
-  sheet(`<h2 style="margin-top:0">2. Envoyer l'image du reçu n° ${recuNo(p.no)}</h2>
+  sheet(`<h2 style="margin-top:0">2. Envoyer aussi l'image du reçu n° ${recuNo(p.no)}</h2>
   ${p.tel?`<div class="alert o" style="font-size:1.15rem;text-align:center">Envoyer à : <b>${esc(String(p.tel).replace(/^226/,'').replace(/(\d{2})(?=\d)/g,'$1 '))}</b></div>`:''}
   <p class="note">Touchez le bouton, choisissez WhatsApp, puis <b>vérifiez le numéro</b> avant de toucher la discussion. Si ce n'est pas le bon client, cherchez son numéro avec la loupe 🔍.</p>
   <div id="imgv" class="note">Préparation de l'image…</div>
@@ -1556,6 +1589,7 @@ async function syncPull(manuel){
       try{const o=await syDec(await syReq('j/'+d));if(putDay(d,o)){got[d]=h;n++}else{plein=true;break}}catch(e){bad++}}
     const mc=await syReq('mc');
     if(mc&&S.get('syncGotCat',null)!==mc){try{const x=await syDec(await syReq('cat'));CAT=x.cat;const okc=saveCat();applyMods();if(x.cfg){Object.assign(CFG,x.cfg);saveCfg()}if(okc)S.set('syncGotCat',mc)}catch(e){bad++}}
+    await dirSafe();
     const t=await syReq('t');S.set('syncGot',got);
     if(t){DIR.recu=new Date(t).toLocaleString('fr-FR',{day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'});saveDir()}
     S.set('syncLast',Date.now());
@@ -1566,8 +1600,19 @@ async function syncPull(manuel){
   }catch(e){if(manuel)toast("Base injoignable : vérifiez l'adresse Firebase et internet",1)}
   finally{SYBUSY=false;const b=$('syst');if(b)b.innerHTML=syStatus()}
 }
+/* ---- Directeur : ses propres données (prix d'achat, pubs, charges, réglages) sont sauvegardées toutes seules,
+   chiffrées avec la même clé (AES-GCM 256 bits) : Firebase ne garde qu'un bloc illisible.
+   Sur un nouveau téléphone du Directeur qui reçoit la même clé, elles reviennent toutes seules. */
+function dirSnap(){const{recu,...d}=DIR;return{dir:d,cfg:Object.fromEntries(Object.entries(CFG).filter(([k])=>k!=='mode'&&k!=='pin'))}}
+async function dirSafe(){try{
+  if(!Object.keys(DIR.pa||{}).length&&!S.get('dirRest',null)){const b=await syReq('dirb');
+    if(b){const x=await syDec(b);if(x&&x.dir){DIR={...DIR,...x.dir,recu:DIR.recu};DIR.prixMod=DIR.prixMod||{};saveDir();if(x.cfg){Object.assign(CFG,x.cfg);saveCfg()}
+      S.set('dirRest',Date.now());toast("Vos prix d'achat, pubs et réglages sont revenus ✓");if(TAB)go(TAB);return}}}
+  const s=dirSnap(),h=hash(JSON.stringify(s));if(!Object.keys(s.dir.pa||{}).length||S.get('dirBkH',null)===h)return;
+  await syReq('','PATCH',{dirb:await syEnc(s),dirt:Date.now()});S.set('dirBkH',h);S.set('dirBkT',Date.now())}catch(e){}}
 function syStatus(){if(!syOn())return'';const t=S.get('syncLast',0);
-  return`🔒 Synchronisation internet${t?' · dernière : '+new Date(t).toLocaleString('fr-FR',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):' · pas encore faite'}`}
+  const b=isDir()?S.get('dirBkT',0):0;
+  return`🔒 Synchronisation internet${t?' · dernière : '+new Date(t).toLocaleString('fr-FR',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):' · pas encore faite'}${b?'<br>💾 Vos données de Directeur sauvegardées (chiffrées) le '+new Date(b).toLocaleString('fr-FR',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):''}`}
 let SYGO=false;
 function syStart(){if(!syOn()||SYGO)return;SYGO=true;
   if(isDir()){syncPull();setInterval(()=>{if(document.visibilityState==='visible')syncPull()},60000);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')syncPull()})}
@@ -1779,7 +1824,7 @@ function vMois(){
 /* ---- Restauration d'un téléphone de boutique (envoyé par le Directeur) ---- */
 async function restoreLink(){
   try{const lim=new Date();lim.setDate(lim.getDate()-61);const L=lim.toLocaleDateString('fr-CA');
-    const b=bundle();Object.keys(b.jours).forEach(d=>{if(d<L)delete b.jours[d]});
+    const b=bundle();Object.keys(b.jours).forEach(d=>{if(d<L)delete b.jours[d]});b.cb=cliBook();
     const url=location.origin+location.pathname.replace(/[^/]*$/,'')+'index.html#r='+await pack(b);
     const txt="Restauration Royaum' des Comptes : sur le NOUVEAU téléphone de la boutique (déjà installé en mode Boutique), touchez ce lien puis tapez le code du Directeur.\n"+url;
     if(navigator.share){try{await navigator.share({text:txt});return}catch(e){if(e.name==='AbortError')return}}copy(txt)
@@ -1788,6 +1833,7 @@ async function restoreLink(){
 async function restoreImport(raw){
   try{const b=await unpack(raw);if(b.app!=='rdc'||!b.jours)throw 0;
     Object.entries(b.jours).forEach(([d,o])=>S.set('jour:'+d,o));if(b.cat){CAT=b.cat;saveCat()}if(b.cfg){Object.assign(CFG,b.cfg);saveCfg()}
+    if(b.cb&&typeof b.cb==='object')S.set('cliBook',b.cb);
     toast('Boutique restaurée ✓');go('vendre')}catch(e){toast('Lien illisible',1)}
 }
 
@@ -1857,7 +1903,7 @@ function sheetFam(){
 function grille(){const g={};CAT.forEach(m=>{const pa=paOf(m.n);if(!pa||!m.p||m.p<=pa||isAcc(m))return;g[m.n]=[vipT(m.p-pa),tier(m.p-pa),tierN(m.p-pa)]});return g}
 async function sendGrille(){
   try{const g=grille();if(!Object.keys(g).length&&!nMods())return toast("Ajoutez d'abord les prix d'achat",1);
-    const raw=await pack({v:2,g,p:DIR.prixMod}),sig=hash(CFG.pin+raw);
+    const raw=await pack({v:2,g,p:DIR.prixMod,c:cliBook()}),sig=hash(CFG.pin+raw);
     const url=location.origin+location.pathname.replace(/[^/]*$/,'')+'index.html#g='+raw+'.'+sig;
     const txt="Prix de vente et remises Royaum' des Comptes"+(nMods()?' ('+nMods()+' prix changé'+(nMods()>1?'s':'')+')':'')+" : à ouvrir sur le téléphone de la BOUTIQUE. Touchez ce lien.\n"+url;
     if(navigator.share){try{await navigator.share({text:txt});return}catch(e){if(e.name==='AbortError')return}}copy(txt)
@@ -1885,7 +1931,8 @@ function vReglages(){
   <button class="btn" id="bok">Enregistrer (code Directeur)</button>
   <h2>Sauvegarde</h2>
   <button class="btn ghost" id="exp">Envoyer / sauvegarder toutes les données</button>
-  <button class="btn ghost" id="rest">Restaurer une sauvegarde (code Directeur)</button>`}
+  <button class="btn ghost" id="rest">Restaurer une sauvegarde (code Directeur)</button>
+  ${syOn()?'<h2>Nouveau téléphone du Directeur</h2><div class="note">Seulement si le téléphone du Directeur est perdu ou changé : envoyez-lui la clé, ses données reviennent toutes seules.</div><button class="btn ghost" id="sydir">🔑 Envoyer la clé au Directeur (code Directeur)</button>':''}`}
   ${isDir()?`<h2>Effacer des données d'essai</h2><div class="note">Les prix et les prix d'achat sont gardés.</div><input id="delD" type="date" value="${today()}" style="margin-top:8px"><button class="btn ghost" id="delDay">Effacer ce jour</button><button class="btn ghost" id="delAll" style="border-color:var(--bad);color:var(--bad)">Effacer toutes les ventes et dépenses</button>`:''}
   ${isDir()?syReglageHtml():''}
   ${isDir()?'<h2>Nouveau téléphone de boutique</h2><div class="note">Si le téléphone de la boutique est perdu ou changé : installez l\'application dessus en mode Boutique, puis envoyez-lui ce lien.</div><button class="btn ghost" id="rest2">Envoyer toutes les données à la boutique</button>':''}
@@ -1902,6 +1949,8 @@ function vReglages(){
   else{
     $('bok').onclick=()=>askPin(()=>{CFG.envoiClient=num($('ec').value);CFG.envoiCout=num($('eo').value);const v=$('vds').value.split(',').map(s=>s.trim()).filter(Boolean);if(v.length)CFG.vendeuses=v;CFG.alerte=($('alt').value||'').replace(/\D/g,'');CFG.chaine=($('chn').value||'').trim();CFG.telB=($('telb').value||'').trim();saveCfg();toast('Réglages enregistrés')});
     $('exp').onclick=exportFile;
+    if($('sydir'))$('sydir').onclick=()=>askPin(async()=>{const txt="Royaum' des Comptes : clé pour le NOUVEAU téléphone du Directeur. Touchez ce lien sur ce téléphone, puis tapez le code du Directeur.\n"+location.origin+location.pathname.replace(/[^/]*$/,'')+'index.html#sync='+encodeURIComponent(syUrl())+'.'+syKey();
+      if(navigator.share){try{await navigator.share({text:txt});return}catch(e){if(e.name==='AbortError')return}}copy(txt)},true);
     $('rest').onclick=()=>askPin(()=>pickFile(b=>{if(b.app!=='rdc'||!b.jours)return toast('Fichier non reconnu',1);if(!confirm('Remplacer toutes les données de ce téléphone par cette sauvegarde ?'))return;
       S.keys('jour:').forEach(k=>localStorage.removeItem('rdc:'+k));Object.entries(b.jours).forEach(([d,o])=>S.set('jour:'+d,o));CAT=b.cat;saveCat();toast('Sauvegarde restaurée ✓');go('vendre')}));
   }
@@ -1915,9 +1964,10 @@ if(!CFG.mode||!CFG.pin)vSetup();else go(isDir()?'bilan':'vendre');
 function hashImport(){
 if(location.hash.startsWith('#sync=')){const raw=location.hash.slice(6);history.replaceState(null,'',location.pathname);
   if(!CFG.mode)return toast("Configurez d'abord ce téléphone en mode Boutique",1);
-  if(isDir())return toast('Ce lien est pour le téléphone de la boutique',1);
   const i=raw.lastIndexOf('.'),u=decodeURIComponent(raw.slice(0,i)),k=raw.slice(i+1);
   if(!/^https:\/\//.test(u)||unb64u(k).length!==32)return toast('Lien de clé illisible',1);
+  if(isDir()){askPin(()=>{if(syKey()&&syKey()!==k&&!confirm('Remplacer la clé de ce téléphone par celle de la boutique ?'))return;
+    S.set('syncUrl',u);S.set('syncKey',k);S.set('syncGot',{});S.set('syncGotCat',null);SYK=null;toast('Clé reçue 🔒 : vos données reviennent…');syncPull(true);syStart()},true);return}
   askPin(()=>{S.set('syncUrl',u);S.set('syncKey',k);S.set('syncSent',{});S.set('syncCat',null);SYK=null;toast('Synchronisation activée 🔒 : les données partent toutes seules');syncPush(true);syStart()},true);return}
 if(location.hash.startsWith('#r=')){
   if(!CFG.mode)return toast("Configurez d'abord ce téléphone en mode Boutique",1);
@@ -1952,7 +2002,9 @@ if(location.hash.startsWith('#g=')){
   const [data,sig]=raw.split('.');if(hash(CFG.pin+data)!==sig)return toast('Lien non valable : code du Directeur différent',1);
   unpack(data).then(x=>{const v2=x&&x.v===2,g=v2?x.g||{}:x,P=v2?x.p||{}:{};let np=0;
     Object.entries(P).forEach(([n,y])=>{const m=CAT.find(c=>c.n===n);if(m){m.p=y.p||0;m.promo=y.promo||null;m.petit=!!y.pp;m.lot=y.lot||null;delete m.aValider}else CAT.push({n,p:y.p||0,promo:y.promo||null,petit:!!y.pp,lot:y.lot||null,stock:null,tailles:null});np++});
-    CAT.forEach(m=>{const z=g[m.n];m.vip=z?z[0]:0;m.bon=z?z[1]:0;m.bonN=z?(z[2]!=null?z[2]:z[1]):0});saveCat();toast(np?np+' prix de vente et les remises reçus ✓':'Remises reçues ✓');go('vendre')}).catch(()=>toast('Lien illisible',1));return}
+    CAT.forEach(m=>{const z=g[m.n];m.vip=z?z[0]:0;m.bon=z?z[1]:0;m.bonN=z?(z[2]!=null?z[2]:z[1]):0});saveCat();
+    const nc=v2&&x.c&&typeof x.c==='object'?Object.keys(x.c).length:0;if(nc)S.set('cliBook',x.c);
+    toast((np?np+' prix de vente et les remises reçus ✓':'Remises reçues ✓')+(nc?' · '+nc+' anciens clients':''));go('vendre')}).catch(()=>toast('Lien illisible',1));return}
 if(location.hash.startsWith('#d=')){const raw=location.hash.slice(3);history.replaceState(null,'',location.pathname);
   if(isDir())linkImport(raw);else toast("Ce lien s'ouvre sur le téléphone du Directeur",1);return}
 if(location.hash.startsWith('#pa=')){
